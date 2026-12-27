@@ -72,4 +72,4 @@ def test_dependency_override_swaps_the_gateway_used_by_routes() -> None:
     body = response.json()
     assert body["success"] is True
     assert body["data"]["response"] == "overridden response"
-    assert body["data"]["provider"] == "fake"
+    assert set(body["data"]) == {"response"}  # the provider is not public

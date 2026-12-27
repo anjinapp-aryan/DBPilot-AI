@@ -1,6 +1,7 @@
 """Regression tests for the Phase 1 security findings."""
 
 import asyncio
+from datetime import date
 
 import httpx
 import pytest
@@ -13,10 +14,12 @@ from app.ai.prompts import SYSTEM_PROMPTS
 from app.ai.providers.gemini import GeminiProvider
 from app.ai.service import AIGatewayService
 from app.ai.settings import ProviderConfig, build_provider_configs
+from app.api.ai import _take_daily
 from app.core.config import Settings
 from app.core.dependencies import get_abuse_guard, get_config, get_llm_gateway
 from app.core.exceptions import RateLimitException
 from app.core.quota import AbuseGuard
+from app.core.usage import MemoryUsageStore
 from app.main import app
 from tests.ai.conftest import FakeProvider
 
@@ -134,30 +137,29 @@ def test_stats_needs_admin_token_outside_development() -> None:
     assert ok.status_code == 200
 
 
-def test_guard_daily_limits_and_reset() -> None:
-    day = ["2026-01-01"]
-    now = [0.0]
+@pytest.mark.asyncio
+async def test_daily_limits_are_all_or_nothing_and_reset() -> None:
+    day = [date(2026, 1, 1)]
+    usage = MemoryUsageStore(today=lambda: day[0])
     settings = Settings(
         ai_daily_request_budget=3, ai_ip_requests_per_day=2, ai_session_requests_per_day=1
     )
-    guard = AbuseGuard(settings, clock=lambda: now[0], today=lambda: day[0])
 
-    def attempt(ip: str, session: str | None) -> str:
+    async def attempt(ip: str, session: str | None) -> str:
         try:
-            guard.acquire(ip, session)
+            await _take_daily(usage, settings, ip, session)
         except RateLimitException as exc:
             return exc.details[0]["scope"]
-        guard.release()
         return "ok"
 
-    assert attempt("a", "s1") == "ok"
-    assert attempt("b", "s1") == "session_day"
-    assert attempt("a", None) == "ok"
-    assert attempt("a", None) == "ip_day"
-    assert attempt("b", None) == "ok"
-    assert attempt("c", None) == "daily_budget"
-    day[0] = "2026-01-02"
-    assert attempt("a", "s1") == "ok"
+    assert await attempt("a", "s1") == "ok"
+    assert await attempt("b", "s1") == "session_day"  # b is not charged
+    assert await attempt("a", None) == "ok"
+    assert await attempt("a", None) == "ip_day"
+    assert await attempt("b", None) == "ok"  # the refusals spent no global budget
+    assert await attempt("c", None) == "daily_budget"
+    day[0] = date(2026, 1, 2)
+    assert await attempt("a", "s1") == "ok"
 
 
 def test_half_open_admits_one_trial(monkeypatch) -> None:
@@ -242,6 +244,7 @@ def test_default_and_production_hosts_are_not_wildcard(monkeypatch) -> None:
     with pytest.raises(ValueError, match="ALLOWED_HOSTS"):
         Settings(
             backend_env="production",
+            client_ip_header="CF-Connecting-IP",
             secret_key="a-sufficiently-long-real-secret-key",
             allowed_origins="https://app.example.com",
             allowed_hosts="*",
@@ -286,7 +289,7 @@ async def test_upstream_budget_counts_retries_and_failover() -> None:
 
 def test_rejected_requests_do_not_grow_guard_state() -> None:
     guard = AbuseGuard(Settings(ai_max_concurrent_requests=1))
-    guard.acquire("a", None)
+    guard.acquire("a")
     with pytest.raises(RateLimitException):
-        guard.acquire("b", None)
+        guard.acquire("b")
     assert list(guard._ip_recent) == ["a"]

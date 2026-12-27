@@ -69,6 +69,8 @@ export async function streamChat(
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  // The server ends every whole answer with [DONE] or an error frame.
+  let complete = false;
 
   for (;;) {
     const { done, value } = await reader.read();
@@ -83,14 +85,20 @@ export async function streamChat(
         const dataLine = frame.split("\n").find((l) => l.startsWith("data: "));
         const message = dataLine ? JSON.parse(dataLine.slice(6)).message : "Stream error";
         handlers.onError?.(message);
+        complete = true;
         continue;
       }
       const dataLine = frame.split("\n").find((l) => l.startsWith("data: "));
       if (!dataLine) continue;
       const raw = dataLine.slice(6);
-      if (raw === "[DONE]") continue;
+      if (raw === "[DONE]") {
+        complete = true;
+        continue;
+      }
       const parsed = JSON.parse(raw) as { token: string };
       handlers.onToken(parsed.token);
     }
   }
+
+  if (!complete) throw new Error("The response was cut off.");
 }

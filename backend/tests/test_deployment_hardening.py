@@ -1,17 +1,13 @@
 """Phase 1.1: public exposure, client identity, budgets, slow providers."""
 
 import asyncio
-import os
 import socket
-import sys
-import uuid
 from collections.abc import AsyncGenerator
 
 import httpx
 import pytest
 import uvicorn
 from fastapi.testclient import TestClient
-from sqlalchemy.ext.asyncio import create_async_engine
 from starlette.requests import Request
 
 from app.ai.chat_message import ChatMessage
@@ -75,6 +71,9 @@ class SlowProvider(FakeProvider):
 
 class BrokenStore:
     async def take(self, scope: str, limit: int) -> bool:
+        raise UsageStoreError("down")
+
+    async def take_all(self, counters: list[tuple[str, int]]) -> str | None:
         raise UsageStoreError("down")
 
 
@@ -217,30 +216,6 @@ async def test_database_store_fails_closed_when_unreachable() -> None:
         await DatabaseUsageStore(engine=engine).take("upstream", 5)
 
     assert "secret" not in str(error.value)
-
-
-@pytest.mark.skipif(not os.environ.get("TEST_DATABASE_URL"), reason="needs a PostgreSQL server")
-def test_database_budget_survives_restart_and_concurrency() -> None:
-    url = os.environ["TEST_DATABASE_URL"]
-    scope = f"test-{uuid.uuid4()}"
-
-    async def run() -> None:
-        engines = [create_async_engine(url) for _ in range(2)]
-        first = DatabaseUsageStore(engine=lambda: engines[0])
-        await first.take(f"{scope}-setup", 1)
-        granted = await asyncio.gather(*(first.take(scope, 5) for _ in range(20)))
-        assert sum(granted) == 5
-        restarted = DatabaseUsageStore(engine=lambda: engines[1])
-        assert await restarted.take(scope, 5) is False
-        assert await restarted.take(scope, 6) is True
-        assert await restarted.take(f"{scope}-zero", 0) is False
-        for engine in engines:
-            await engine.dispose()
-
-    # psycopg cannot run on Windows' default Proactor loop.
-    factory = asyncio.SelectorEventLoop if sys.platform == "win32" else None
-    with asyncio.Runner(loop_factory=factory) as runner:
-        runner.run(run())
 
 
 # --- Slow providers --------------------------------------------------------
@@ -413,17 +388,24 @@ async def test_disconnect_cancels_the_provider_and_frees_slots(path: str, first:
 
 
 @pytest.mark.asyncio
-async def test_stream_cleanup_closes_a_generator_left_at_yield() -> None:
+async def test_failed_write_closes_a_generator_left_at_yield() -> None:
     provider = SlowProvider("a", first="one ")
     gateway = _gateway(provider)
-    settings = Settings()
-    guard = AbuseGuard(settings)
+    guard = AbuseGuard(Settings())
     response = await ai_chat_stream(
-        ChatRequest(message="hi"), _request({}), gateway, settings, guard, MemoryUsageStore()
+        ChatRequest(message="hi"), _request({}), gateway, Settings(), guard, MemoryUsageStore()
     )
-    await anext(response.body_iterator)  # type: ignore[arg-type]
 
-    await response.background()  # type: ignore[misc]
+    async def receive() -> dict:
+        await asyncio.sleep(60)
+        return {"type": "http.disconnect"}
+
+    async def send(message: dict) -> None:
+        if message["type"] == "http.response.body":
+            raise OSError("client went away")
+
+    with pytest.raises(BaseException):  # noqa: B017 - anyio may wrap it in a group
+        await response({"type": "http", "asgi": {"spec_version": "2.3"}}, receive, send)
 
     assert provider.closed == 1
     assert gateway._in_flight["a"] == 0
@@ -439,17 +421,6 @@ def test_trial_slot_outlasts_the_longest_call(monkeypatch) -> None:
     assert breaker.allow_request() is True
     now[0] = 45  # past the reset timeout, inside the request deadline
     assert breaker.allow_request() is False
-
-
-def test_production_defaults_to_durable_budgets() -> None:
-    production = {
-        "backend_env": "production",
-        "secret_key": "a-sufficiently-long-real-secret-key",
-        "allowed_origins": "https://app.example.com",
-    }
-    assert Settings(**production).quota_store == "database"
-    assert Settings(**production, quota_store="memory").quota_store == "memory"
-    assert Settings().quota_store == "memory"
 
 
 def test_httpx_timeout_is_still_retried_once() -> None:

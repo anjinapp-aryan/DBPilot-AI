@@ -37,11 +37,13 @@ def client_ip(request: Request) -> str:
     header = get_settings().client_ip_header
     if not header:
         return get_remote_address(request)
-    value = request.headers.get(header, "").strip()
+    values = request.headers.getlist(header)
+    # A trusted proxy sends exactly one; more means something else added one.
+    value = values[0].strip() if len(values) == 1 else ""
     try:
         address = ip_address(value)
     except ValueError:
-        log.warning("client_ip_header_unusable", header=header, present=bool(value))
+        log.warning("client_ip_header_unusable", header=header, present=bool(values))
         return UNVERIFIED_CLIENT
     if isinstance(address, IPv6Address):
         if address.ipv4_mapped:

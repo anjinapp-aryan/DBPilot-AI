@@ -37,43 +37,17 @@ OpenAPI docs at `/docs` (Swagger UI) and `/redoc` when running locally.
 
 ## Endpoints (Phase 1)
 
-### `GET /health`
+### `GET /health` and `GET /health/live`
 
-Fast, dependency-free check — what CI, Railway/Render, and the Dockerfile's
-own `HEALTHCHECK` point at (unchanged shape so existing infra config doesn't
-need updating).
-
-**Response `200 OK`**
-
-```json
-{
-  "success": true,
-  "data": { "status": "ok", "service": "dbpilot-ai-backend", "version": "0.1.0" },
-  "metadata": {},
-  "timestamp": "2026-01-01T00:00:00+00:00"
-}
-```
-
-### `GET /health/live`
-
-Liveness only — no dependency checks. Always `200` if the process can
-respond at all; use this for a liveness probe that should only restart a
-genuinely hung process.
-
-```json
-{ "status": "alive" }
-```
+Dependency-free liveness, used by the Render and Docker health checks. They
+return `{ "status": "ok" }` and `{ "status": "alive" }` and name no version or
+service.
 
 ### `GET /health/ready`
 
-Readiness — checks database connectivity and cache functionality. Returns
-`503` (standard error envelope, `error.code: "database_error"`) if the database
-is unreachable. AI outages do **not** fail readiness.
-
-```json
-// 200 response data
-{ "status": "ready", "database": "up", "cache": "up", "ai": "up" }
-```
+Readiness: `200` with `{ "status": "ready" }`, or `503` (`database_error`) when
+the database is unreachable. The database is probed at most once per
+`READINESS_CACHE_SECONDS`, by one caller, within `READINESS_TIMEOUT_SECONDS`.
 
 ## Endpoints — AI Gateway
 
@@ -103,20 +77,25 @@ Anonymous chat through the gateway's failover chain. The system prompt is owned 
 // Request (message: 1 to 8000 characters; body at most 32 KiB)
 { "message": "hello", "mode": "chat" }
 // Response data (the stream route sends SSE frames instead)
-{ "response": "...", "provider": "deepseek" }
+{ "response": "..." }
 ```
 
-Optional header `X-Session-ID` adds a per-session daily limit.
+Optional header `X-Session-ID` adds a per-session daily limit. No response says
+which provider answered. Daily limits (global, per address, per session) reset
+at 00:00 UTC.
 
 | Status | `error.code` | Meaning |
 |---|---|---|
+| 408 | `request_timeout` | The request body did not arrive in time |
 | 413 | `payload_too_large` | Request body over the limit |
 | 422 | `validation_error` | Invalid input |
 | 429 | `rate_limit_exceeded` | A demo limit was reached (`details[0].scope`), or every provider is busy |
 | 429 | `ai_quota_exhausted` | Provider quota or the daily upstream budget is used up |
 | 503 | `ai_provider_error` | AI unavailable, timed out, disabled, or the daily budget cannot be verified |
 
-On the stream route, errors after the response has started arrive as `event: error` frames with a fixed message.
+On the stream route, errors after the response has started arrive as `event: error` frames with a fixed message. A stream that passes its
+total deadline, or a client that stops reading, has the connection closed: treat
+a stream without `data: [DONE]` as incomplete.
 
 ## Planned Endpoints
 

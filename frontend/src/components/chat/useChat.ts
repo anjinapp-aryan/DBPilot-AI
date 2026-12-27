@@ -47,9 +47,13 @@ export function useChat() {
       } catch {
         setMessages((prev) =>
           prev.map((m) =>
-            m.id === assistantId && !m.content
-              ? { ...m, content: "⚠️ Something went wrong reaching the AI Gateway." }
-              : m,
+            m.id !== assistantId
+              ? m
+              : !m.content
+                ? { ...m, content: "⚠️ Something went wrong reaching the AI Gateway." }
+                : controller.signal.aborted
+                  ? m
+                  : { ...m, content: `${m.content}\n\n⚠️ The response was cut off.` },
           ),
         );
       } finally {

@@ -4,6 +4,12 @@
 0.5.0 (BSD-2-Clause, libpg_query) behind the `SqlParser` interface. It is a
 parser only. **No read-only gate exists yet and nothing executes SQL.**
 
+**Parsing is not authorization.** A successful parse says the text is one
+syntactically valid statement. It says nothing about whether the statement is
+read-only, which objects or functions it reaches, or who may run it. Statements
+such as `DELETE` and `DROP TABLE` parse successfully. A later gate must decide
+with an allow-list over the tree, backed by a database role that cannot write.
+
 ## Grammar version
 
 The bundled grammar is PostgreSQL 18 (`version` 180006).

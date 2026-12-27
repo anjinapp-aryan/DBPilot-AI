@@ -1,5 +1,7 @@
 """Parser regression corpus and adversarial cases. Fails closed."""
 
+from importlib.metadata import version
+
 import pytest
 
 from app.sql.parser import PostgastParser, SqlParseError
@@ -93,6 +95,16 @@ def test_error_never_echoes_the_sql() -> None:
     with pytest.raises(SqlParseError) as error:
         parser.parse("selec 'secret-value' frm c")
     assert "secret-value" not in str(error.value)
+
+
+def test_parsing_is_not_authorization() -> None:
+    # The parser accepts destructive statements; nothing may treat a parse as permission.
+    for sql in ("delete from c", "drop table c", "select pg_terminate_backend(1)"):
+        assert len(parser.parse(sql)["stmts"]) == 1
+
+
+def test_installed_parser_is_the_pinned_one() -> None:
+    assert version("postgast") == "0.5.0"
 
 
 def test_grammar_version_is_the_documented_one() -> None:

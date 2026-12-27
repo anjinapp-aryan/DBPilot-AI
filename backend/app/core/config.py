@@ -11,6 +11,10 @@ Environment = Literal["development", "staging", "production"]
 _PLACEHOLDER_SECRET_KEY = "change-me-in-production"
 _MIN_PRODUCTION_SECRET_KEY_LENGTH = 16
 _SUSPICIOUS_PRODUCTION_ORIGINS = {"*", "http://localhost:3000"}
+# Single-value headers that a reverse proxy overwrites. X-Forwarded-For is
+# deliberately absent: proxies append to it, so a client chooses its start.
+_PROXY_IP_HEADERS = {"cf-connecting-ip", "x-real-ip"}
+_RENDER_IP_HEADERS = {"cf-connecting-ip"}
 
 
 class Settings(BaseSettings):
@@ -21,7 +25,13 @@ class Settings(BaseSettings):
     the app refuses to boot rather than run insecurely configured.
     """
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore", populate_by_name=True)
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        extra="ignore",
+        populate_by_name=True,
+        # A refused start must not print SECRET_KEY or API keys into the deploy log.
+        hide_input_in_errors=True,
+    )
 
     app_name: str = "DBPilot AI"
     app_version: str = "0.1.0"
@@ -49,11 +59,18 @@ class Settings(BaseSettings):
     # Calls to providers, counting every retry and failover hop.
     ai_daily_upstream_budget: int = 400
     ai_max_concurrent_requests: int = 4
+    ai_ip_max_concurrent_requests: int = 2
     # Calls in flight to one provider; above this the request fails over.
     ai_provider_max_concurrency: int = 2
     # Total wall-clock limit for one request across retries and failover.
-    ai_request_deadline_seconds: float = 60.0
-    # Where the two global daily budgets live: "database" survives restarts.
+    ai_request_deadline_seconds: float = Field(default=60.0, gt=0)
+    # A client that will not accept a chunk, or finish its body, is dropped.
+    http_write_timeout_seconds: float = Field(default=10.0, gt=0)
+    http_body_timeout_seconds: float = Field(default=10.0, gt=0)
+    # /health/ready probes the database at most once per cache period.
+    readiness_timeout_seconds: float = Field(default=3.0, gt=0)
+    readiness_cache_seconds: float = Field(default=5.0, ge=0)
+    # Where the daily budgets live: "database" survives restarts.
     quota_store: Literal["memory", "database"] = "memory"
     ai_max_output_tokens: int = 2048
     max_request_body_bytes: int = 32_768
@@ -123,6 +140,16 @@ class Settings(BaseSettings):
         # A forgotten variable must not leave the budgets resettable by restart.
         if "quota_store" not in self.model_fields_set:
             self.quota_store = "database"
+        if self.quota_store != "database":
+            raise ValueError("QUOTA_STORE must be 'database' when BACKEND_ENV=production.")
+
+        allowed = _RENDER_IP_HEADERS if os.environ.get("RENDER") else _PROXY_IP_HEADERS
+        self.client_ip_header = self.client_ip_header.strip()
+        if self.client_ip_header.lower() not in allowed:
+            raise ValueError(
+                "CLIENT_IP_HEADER must name the header your trusted proxy overwrites when "
+                f"BACKEND_ENV=production (allowed here: {', '.join(sorted(allowed))})."
+            )
 
         if self.secret_key == _PLACEHOLDER_SECRET_KEY:
             raise ValueError(

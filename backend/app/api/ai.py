@@ -1,14 +1,16 @@
 import asyncio
+import hashlib
+import hmac
 import json
 import secrets
-from collections.abc import AsyncGenerator, Coroutine
+from collections.abc import AsyncGenerator, Callable, Coroutine
 from contextlib import aclosing, suppress
 from typing import Annotated, Any, TypeVar
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from starlette.background import BackgroundTask
+from starlette.types import Receive, Scope, Send
 
 from app.ai.chat_message import ChatMessage
 from app.ai.exceptions import AIBusyError, AIQuotaExhaustedError
@@ -49,8 +51,8 @@ class ChatRequest(BaseModel):
 
 
 class ChatData(BaseModel):
+    # Deliberately no provider: which model answered is not public.
     response: str
-    provider: str | None
 
 
 def _require_admin(
@@ -70,16 +72,37 @@ def _ensure_enabled(config: Settings) -> None:
         raise AIProviderException("AI features are temporarily disabled.")
 
 
-async def _take_request(usage: UsageStore, config: Settings) -> None:
-    """Count one request against the global daily budget."""
+_DAILY_REJECTIONS = {
+    "requests": ("daily_budget", "The demo's daily AI budget is used up."),
+    "ip": ("ip_day", "You reached today's request limit."),
+    "session": ("session_day", "This session reached today's request limit."),
+}
+
+
+def _subject(config: Settings, kind: str, value: str) -> str:
+    """Counter key that does not store the address or session ID itself."""
+    digest = hmac.new(config.secret_key.encode(), value.encode(), hashlib.sha256)
+    return f"{kind}:{digest.hexdigest()[:32]}"
+
+
+async def _take_daily(
+    usage: UsageStore, config: Settings, address: str, session_id: str | None
+) -> None:
+    """Count one request against the daily budgets: all of them, or none."""
+    counters = [(_subject(config, "ip", address), config.ai_ip_requests_per_day)]
+    if session_id:
+        counters.append(
+            (_subject(config, "session", session_id), config.ai_session_requests_per_day)
+        )
+    # The shared row goes last so that it is locked for the shortest time.
+    counters.append(("requests", config.ai_daily_request_budget))
     try:
-        allowed = await usage.take("requests", config.ai_daily_request_budget)
+        exhausted = await usage.take_all(counters)
     except UsageStoreError as exc:
         raise AIProviderException("The demo cannot verify its daily AI budget.") from exc
-    if not allowed:
-        raise RateLimitException(
-            "The demo's daily AI budget is used up.", details=[{"scope": "daily_budget"}]
-        )
+    if exhausted is not None:
+        scope, message = _DAILY_REJECTIONS[exhausted.split(":")[0]]
+        raise RateLimitException(message, details=[{"scope": scope}])
 
 
 T = TypeVar("T")
@@ -110,6 +133,36 @@ async def _cancel_on_disconnect(request: Request, work: Coroutine[Any, Any, T]) 
             pending.cancel()
         with suppress(asyncio.CancelledError):
             await asyncio.gather(task, watcher, return_exceptions=True)
+
+
+class _BoundedStream(StreamingResponse):
+    """A stream with a total deadline that always closes what it holds."""
+
+    def __init__(
+        self,
+        source: AsyncGenerator[str, None],
+        deadline_seconds: float,
+        on_close: Callable[[], None],
+    ) -> None:
+        super().__init__(source, media_type="text/event-stream")
+        self._source = source
+        self._deadline = deadline_seconds
+        self._on_close = on_close
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            async with asyncio.timeout(self._deadline):
+                await super().__call__(scope, receive, send)
+        except TimeoutError:
+            log.warning("ai_chat_stream_deadline_exceeded")
+            raise  # the connection is closed, so a cut-off answer is not mistaken for whole
+        finally:
+            # A disconnect or deadline can leave the generator suspended at
+            # ``yield``; close it now rather than at garbage collection.
+            try:
+                await self._source.aclose()
+            finally:
+                self._on_close()
 
 
 @router.get("/health", response_model=ApiResponse[dict[str, str]])
@@ -152,16 +205,17 @@ async def ai_chat(
     app/middleware/exceptions.py renders it as a standard error envelope.
     """
     _ensure_enabled(config)
-    guard.acquire(client_ip(request), session_id)
+    address = client_ip(request)
+    guard.acquire(address)
     try:
-        await _take_request(usage, config)
+        await _take_daily(usage, config, address, session_id)
         response = await _cancel_on_disconnect(
             request,
             gateway.chat([ChatMessage.user(payload.message)], system=SYSTEM_PROMPTS[payload.mode]),
         )
     finally:
-        guard.release()
-    return ApiResponse(data=ChatData(response=response, provider=gateway.last_used_provider))
+        guard.release(address)
+    return ApiResponse(data=ChatData(response=response))
 
 
 @router.post("/chat/stream")
@@ -180,21 +234,12 @@ async def ai_chat_stream(
     as an `event: error` frame with a fixed message; details only go to logs.
     """
     _ensure_enabled(config)
-    guard.acquire(client_ip(request), session_id)
-    released = False
-
-    def release() -> None:
-        # Called from both the generator and the cleanup task: whichever runs
-        # first wins, so a client disconnect cannot leak a concurrency slot.
-        nonlocal released
-        if not released:
-            released = True
-            guard.release()
-
+    address = client_ip(request)
+    guard.acquire(address)
     try:
-        await _take_request(usage, config)
+        await _take_daily(usage, config, address, session_id)
     except BaseException:
-        release()
+        guard.release(address)
         raise
 
     async def event_source() -> AsyncGenerator[str, None]:
@@ -211,19 +256,10 @@ async def ai_chat_stream(
             public = isinstance(exc, AIQuotaExhaustedError | AIBusyError)
             message = str(exc) if public else _STREAM_ERROR
             yield f"event: error\ndata: {json.dumps({'message': message})}\n\n"
-        finally:
-            release()
 
-    source = event_source()
-
-    async def cleanup() -> None:
-        # A disconnect can leave the generator suspended at ``yield``; close it now
-        # so the provider call and its slot are not held until garbage collection.
-        try:
-            await source.aclose()
-        finally:
-            release()
-
-    return StreamingResponse(
-        source, media_type="text/event-stream", background=BackgroundTask(cleanup)
+    return _BoundedStream(
+        event_source(),
+        # The gateway bounds waiting on providers; this also covers slow readers.
+        deadline_seconds=config.ai_request_deadline_seconds + config.http_write_timeout_seconds,
+        on_close=lambda: guard.release(address),
     )

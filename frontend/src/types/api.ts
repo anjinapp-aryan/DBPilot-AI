@@ -17,7 +17,6 @@ export interface ApiErrorBody {
 
 export interface ChatData {
   response: string;
-  provider: string | null;
 }
 
 export interface AiHealth {

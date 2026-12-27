@@ -13,6 +13,7 @@ from app.middleware.exceptions import register_exception_handlers
 from app.middleware.rate_limit import limiter
 from app.middleware.request_id import RequestIDMiddleware
 from app.middleware.security_headers import SecurityHeadersMiddleware
+from app.middleware.write_deadline import WriteDeadlineMiddleware
 
 settings = get_settings()
 configure_logging(settings)
@@ -37,11 +38,16 @@ app.state.limiter = limiter
 #   3. CORSMiddleware
 #   4. SecurityHeadersMiddleware
 #   5. TrustedHostMiddleware   (reject disallowed Host headers early)
-#   6. RequestIDMiddleware     (outermost — request_id/trace_id bound before
-#                               anything else runs, so even a rejected/
-#                               rate-limited request is logged with one)
+#   6. RequestIDMiddleware     (request_id/trace_id bound before anything
+#                               below runs, so even a rejected/rate-limited
+#                               request is logged with one)
+#   7. WriteDeadlineMiddleware (outermost — bounds every socket write)
 app.add_middleware(SlowAPIMiddleware)
-app.add_middleware(BodyLimitMiddleware, max_bytes=settings.max_request_body_bytes)
+app.add_middleware(
+    BodyLimitMiddleware,
+    max_bytes=settings.max_request_body_bytes,
+    timeout_seconds=settings.http_body_timeout_seconds,
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.allowed_origins_list,
@@ -52,6 +58,7 @@ app.add_middleware(
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts_list)
 app.add_middleware(RequestIDMiddleware)
+app.add_middleware(WriteDeadlineMiddleware, timeout_seconds=settings.http_write_timeout_seconds)
 
 register_exception_handlers(app)
 
