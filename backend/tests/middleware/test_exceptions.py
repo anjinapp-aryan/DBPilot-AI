@@ -107,12 +107,13 @@ def test_authorization_exception_returns_403() -> None:
     assert response.json()["error"]["code"] == "authorization_error"
 
 
-def test_ai_gateway_error_returns_503_with_provider_attempts() -> None:
+def test_ai_gateway_error_returns_503_without_provider_names() -> None:
     response = client.get("/boom/ai-gateway")
     assert response.status_code == 503
     body = response.json()
     assert body["error"]["code"] == "ai_provider_error"
-    assert body["error"]["details"] == [{"providerAttempts": ["DeepSeek", "Groq"]}]
+    assert body["error"]["details"] == []
+    assert "DeepSeek" not in response.text
 
 
 def test_request_validation_error_returns_422_with_pydantic_errors() -> None:

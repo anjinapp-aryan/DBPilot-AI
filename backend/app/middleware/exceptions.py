@@ -21,7 +21,7 @@ from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.ai.exceptions import AIGatewayError, AIQuotaExhaustedError
+from app.ai.exceptions import AIBusyError, AIGatewayError, AIQuotaExhaustedError
 from app.core.exceptions import (
     AIProviderException,
     AppException,
@@ -63,11 +63,13 @@ def register_exception_handlers(app: FastAPI) -> None:
         )
         if isinstance(exc, AIQuotaExhaustedError):
             return _error_response(429, "ai_quota_exhausted", str(exc))
+        if isinstance(exc, AIBusyError):
+            return _error_response(429, RateLimitException.code, str(exc))
+        # Fixed text: provider names and configuration stay in the logs.
         return _error_response(
             AIProviderException.status_code,
             AIProviderException.code,
-            str(exc),
-            details=[{"providerAttempts": exc.provider_attempts}],
+            "The AI service is temporarily unavailable.",
         )
 
     @app.exception_handler(RateLimitExceeded)

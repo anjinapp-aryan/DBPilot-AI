@@ -1,5 +1,5 @@
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 
 import httpx
 
@@ -76,7 +76,7 @@ class OpenAICompatibleProvider(LlmProvider):
 
     async def stream_chat(
         self, messages: list[ChatMessage], system: str | None, temperature: float
-    ) -> AsyncIterator[str]:
+    ) -> AsyncGenerator[str, None]:
         body = {
             "model": self.cfg.model,
             "messages": self._messages_payload(messages, system),

@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { VoiceButton, type VoiceButtonHandle } from "@/components/voice/VoiceButton";
 import { MAX_MESSAGE_CHARS } from "@/lib/api/ai";
+import { setPendingMessage } from "@/lib/chat/pendingMessage";
 import { appendTranscript } from "@/lib/speech/appendTranscript";
 
 export function ConversationalInput() {
@@ -19,7 +20,8 @@ export function ConversationalInput() {
     const trimmed = value.trim();
     if (!trimmed) return;
     voiceRef.current?.cancel();
-    router.push(`/chat?q=${encodeURIComponent(trimmed)}`);
+    setPendingMessage(trimmed);
+    router.push("/chat");
   };
 
   return (

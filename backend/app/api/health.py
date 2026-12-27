@@ -74,6 +74,6 @@ async def readiness(
             "status": "ready",
             "database": "up",
             "cache": "up" if cache_ok else "down",
-            "ai_providers": gateway.health(),
+            "ai": "up" if gateway.available() else "down",
         }
     )

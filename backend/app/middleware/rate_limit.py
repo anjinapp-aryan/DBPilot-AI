@@ -11,17 +11,44 @@ rate-limited at all (health checks, hit frequently by orchestrators) are
 marked with @limiter.exempt, not given a higher limit.
 """
 
+from ipaddress import IPv6Address, ip_address, ip_network
+
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from starlette.requests import Request
 
 from app.core.config import get_settings
+from app.core.logging import get_logger
+
+log = get_logger(__name__)
+
+# Shared by every request that should carry the proxy header but does not.
+UNVERIFIED_CLIENT = "unverified"
 
 
 def client_ip(request: Request) -> str:
+    """Identity used for per-client limits.
+
+    With CLIENT_IP_HEADER set, only that header is read. A missing or invalid
+    value means the request did not come through the trusted proxy as expected,
+    so it goes into one shared bucket and is logged. Behind a proxy the socket
+    peer is the proxy itself and would be shared by everyone anyway.
+    """
     header = get_settings().client_ip_header
-    forwarded = request.headers.get(header, "").strip() if header else ""
-    return forwarded or get_remote_address(request)
+    if not header:
+        return get_remote_address(request)
+    value = request.headers.get(header, "").strip()
+    try:
+        address = ip_address(value)
+    except ValueError:
+        log.warning("client_ip_header_unusable", header=header, present=bool(value))
+        return UNVERIFIED_CLIENT
+    if isinstance(address, IPv6Address):
+        if address.ipv4_mapped:
+            return str(address.ipv4_mapped)
+        # One subscriber usually holds a whole /64.
+        return str(ip_network((int(address), 64), strict=False))
+    return str(address)
 
 
 limiter = Limiter(key_func=client_ip, default_limits=[get_settings().rate_limit_default])

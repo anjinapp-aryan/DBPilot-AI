@@ -49,6 +49,12 @@ class Settings(BaseSettings):
     # Calls to providers, counting every retry and failover hop.
     ai_daily_upstream_budget: int = 400
     ai_max_concurrent_requests: int = 4
+    # Calls in flight to one provider; above this the request fails over.
+    ai_provider_max_concurrency: int = 2
+    # Total wall-clock limit for one request across retries and failover.
+    ai_request_deadline_seconds: float = 60.0
+    # Where the two global daily budgets live: "database" survives restarts.
+    quota_store: Literal["memory", "database"] = "memory"
     ai_max_output_tokens: int = 2048
     max_request_body_bytes: int = 32_768
 
@@ -113,6 +119,10 @@ class Settings(BaseSettings):
     def _validate_production_safety(self) -> "Settings":
         if self.backend_env != "production":
             return self
+
+        # A forgotten variable must not leave the budgets resettable by restart.
+        if "quota_store" not in self.model_fields_set:
+            self.quota_store = "database"
 
         if self.secret_key == _PLACEHOLDER_SECRET_KEY:
             raise ValueError(

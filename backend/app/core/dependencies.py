@@ -19,6 +19,8 @@ from app.core.cache import CacheProvider, InMemoryCache
 from app.core.config import Settings, get_settings
 from app.core.db import check_db_connectivity, get_db_session
 from app.core.quota import AbuseGuard
+from app.core.usage import UsageStore
+from app.core.usage import get_usage_store as _usage_singleton
 from app.services.schema_service import SchemaService
 
 
@@ -36,6 +38,11 @@ def get_llm_gateway() -> AIGatewayService:
 def get_abuse_guard() -> AbuseGuard:
     """Process-wide request budget for the anonymous AI endpoints."""
     return AbuseGuard(get_settings())
+
+
+def get_usage_store() -> UsageStore:
+    """Global daily budgets, shared with the gateway."""
+    return _usage_singleton()
 
 
 @lru_cache

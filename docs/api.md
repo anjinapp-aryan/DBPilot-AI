@@ -66,20 +66,13 @@ genuinely hung process.
 
 ### `GET /health/ready`
 
-Readiness — checks database connectivity and cache functionality, and
-reports current AI provider status. Returns `503` (standard error envelope,
-`error.code: "database_error"`) if the database is unreachable. AI provider
-outages do **not** fail readiness — the app can still serve non-AI requests;
-provider status is reported for monitoring, not used to gate the HTTP status.
+Readiness — checks database connectivity and cache functionality. Returns
+`503` (standard error envelope, `error.code: "database_error"`) if the database
+is unreachable. AI outages do **not** fail readiness.
 
 ```json
 // 200 response data
-{
-  "status": "ready",
-  "database": "up",
-  "cache": "up",
-  "ai_providers": { "deepseek": "UP", "gemini": "NOT_CONFIGURED", "...": "...", "primary": "deepseek" }
-}
+{ "status": "ready", "database": "up", "cache": "up", "ai": "up" }
 ```
 
 ## Endpoints — AI Gateway
@@ -88,15 +81,15 @@ Backed by `AIGatewayService` (see [docs/agents.md](agents.md#ai-gateway-llm-conn
 
 ### `GET /api/v1/ai/health`
 
-Per-provider status (`UP` | `DOWN` | `NOT_CONFIGURED`) plus `primary`.
+Public. Reports only whether AI can be used; no provider names or configuration.
 
 ```json
-{ "deepseek": "UP", "gemini": "NOT_CONFIGURED", "groq": "UP", "qwen": "NOT_CONFIGURED", "openrouter": "NOT_CONFIGURED", "primary": "deepseek" }
+{ "status": "UP" }
 ```
 
 ### `GET /api/v1/ai/providers`
 
-Per-provider status in failover order: `name`, `displayName`, `configured`, `status`, `circuitState`, `health`.
+Per-provider status in failover order: `name`, `displayName`, `configured`, `status`, `circuitState`, `health`. Open in development; otherwise requires `X-Admin-Token`, and returns `404` without it.
 
 ### `GET /api/v1/ai/stats`
 
@@ -119,9 +112,9 @@ Optional header `X-Session-ID` adds a per-session daily limit.
 |---|---|---|
 | 413 | `payload_too_large` | Request body over the limit |
 | 422 | `validation_error` | Invalid input |
-| 429 | `rate_limit_exceeded` | A demo limit was reached (`details[0].scope`) |
+| 429 | `rate_limit_exceeded` | A demo limit was reached (`details[0].scope`), or every provider is busy |
 | 429 | `ai_quota_exhausted` | Provider quota or the daily upstream budget is used up |
-| 503 | `ai_provider_error` | Providers unavailable, none configured, or `AI_ENABLED=false` |
+| 503 | `ai_provider_error` | AI unavailable, timed out, disabled, or the daily budget cannot be verified |
 
 On the stream route, errors after the response has started arrive as `event: error` frames with a fixed message.
 

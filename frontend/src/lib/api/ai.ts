@@ -1,5 +1,5 @@
 import { API_BASE_URL, apiFetch } from "@/lib/api/client";
-import type { ChatData, ProviderStatus } from "@/types/api";
+import type { AiHealth, ChatData } from "@/types/api";
 
 /** Mirrors the backend limit in app/api/ai.py. */
 export const MAX_MESSAGE_CHARS = 8000;
@@ -26,8 +26,8 @@ export function postChat(payload: ChatRequest): Promise<ChatData> {
   });
 }
 
-export function getProviders(): Promise<ProviderStatus[]> {
-  return apiFetch<ProviderStatus[]>("/api/v1/ai/providers");
+export function getAiHealth(): Promise<AiHealth> {
+  return apiFetch<AiHealth>("/api/v1/ai/health");
 }
 
 export interface StreamChatHandlers {

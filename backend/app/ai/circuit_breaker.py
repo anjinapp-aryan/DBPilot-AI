@@ -19,9 +19,16 @@ class CircuitBreaker:
     Java gateway, without the extra dependency.
     """
 
-    def __init__(self, failure_threshold: int = 5, reset_timeout_seconds: float = 30.0) -> None:
+    def __init__(
+        self,
+        failure_threshold: int = 5,
+        reset_timeout_seconds: float = 30.0,
+        trial_timeout_seconds: float | None = None,
+    ) -> None:
         self._failure_threshold = failure_threshold
         self._reset_timeout_seconds = reset_timeout_seconds
+        # Must outlast the longest call, or a second trial starts beside the first.
+        self._trial_timeout_seconds = trial_timeout_seconds or reset_timeout_seconds
         self._state = CircuitState.CLOSED
         self._consecutive_failures = 0
         self._opened_at: float | None = None
@@ -43,7 +50,7 @@ class CircuitBreaker:
             # A trial that never reported back expires, so it cannot wedge the breaker.
             if (
                 self._trial_started_at is not None
-                and now - self._trial_started_at < self._reset_timeout_seconds
+                and now - self._trial_started_at < self._trial_timeout_seconds
             ):
                 return False
             self._trial_started_at = now

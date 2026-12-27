@@ -61,7 +61,8 @@ def test_readiness_returns_200_and_full_status_when_database_reachable() -> None
     assert data["status"] == "ready"
     assert data["database"] == "up"
     assert data["cache"] == "up"
-    assert data["ai_providers"]["primary"] == "deepseek"
+    assert data["ai"] in ("up", "down")
+    assert "ai_providers" not in data
 
 
 def test_readiness_reports_cache_down_without_failing_the_request() -> None:

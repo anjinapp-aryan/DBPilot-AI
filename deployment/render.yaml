@@ -36,6 +36,10 @@ services:
       # Render traffic arrives through Cloudflare, which sets this header.
       - key: CLIENT_IP_HEADER
         value: CF-Connecting-IP
+      # Daily budgets are kept in DATABASE_URL so restarts cannot reset them.
+      # AI requests are refused while the database is unreachable.
+      - key: QUOTA_STORE
+        value: database
       - key: AI_ENABLED
         value: "true"
       - key: SECRET_KEY

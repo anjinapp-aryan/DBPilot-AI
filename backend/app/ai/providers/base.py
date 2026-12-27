@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 
 from app.ai.chat_message import ChatMessage
 
@@ -42,5 +42,5 @@ class LlmProvider(ABC):
     @abstractmethod
     def stream_chat(
         self, messages: list[ChatMessage], system: str | None, temperature: float
-    ) -> AsyncIterator[str]:
+    ) -> AsyncGenerator[str, None]:
         """Multi-turn, streaming completion (token deltas)."""

@@ -1,5 +1,5 @@
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from typing import Any
 
 import httpx
@@ -79,7 +79,7 @@ class GeminiProvider(LlmProvider):
 
     async def stream_chat(
         self, messages: list[ChatMessage], system: str | None, temperature: float
-    ) -> AsyncIterator[str]:
+    ) -> AsyncGenerator[str, None]:
         body = self._build_body(messages, system, temperature)
         async with (
             self._client() as client,

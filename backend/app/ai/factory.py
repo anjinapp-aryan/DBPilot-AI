@@ -9,6 +9,7 @@ from app.ai.providers.qwen import QwenProvider
 from app.ai.service import AIGatewayService
 from app.ai.settings import build_provider_configs
 from app.core.config import get_settings
+from app.core.usage import get_usage_store
 
 
 @lru_cache
@@ -28,4 +29,4 @@ def get_ai_gateway() -> AIGatewayService:
         "qwen": QwenProvider(cfg["qwen"]),
         "openrouter": OpenRouterProvider(cfg["openrouter"]),
     }
-    return AIGatewayService(providers=providers, settings=settings)
+    return AIGatewayService(providers=providers, settings=settings, usage_store=get_usage_store())

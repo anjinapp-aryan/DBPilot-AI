@@ -12,10 +12,11 @@ import { appendTranscript } from "@/lib/speech/appendTranscript";
 export interface ChatInputProps {
   onSend: (text: string) => void;
   disabled?: boolean;
+  initialValue?: string;
 }
 
-export function ChatInput({ onSend, disabled }: ChatInputProps) {
-  const [value, setValue] = useState("");
+export function ChatInput({ onSend, disabled, initialValue = "" }: ChatInputProps) {
+  const [value, setValue] = useState(initialValue);
   const voiceRef = useRef<VoiceButtonHandle>(null);
 
   const submit = () => {

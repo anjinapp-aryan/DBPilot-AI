@@ -31,6 +31,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()  # triggers Settings validation (see Task 6)
     log.info("app_startup_begin", env=settings.backend_env)
 
+    if settings.backend_env == "production" and not settings.client_ip_header:
+        # Behind a proxy every visitor would then share one rate-limit identity.
+        log.warning("client_ip_header_not_set")
+
     # Eagerly initialize the AI gateway singleton at startup (rather than
     # lazily on first request) so its configured/health state is known
     # immediately and /health/ready has something meaningful to report
