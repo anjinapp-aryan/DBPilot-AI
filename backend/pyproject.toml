@@ -20,3 +20,9 @@ testpaths = ["tests"]
 
 [tool.coverage.run]
 source = ["app"]
+
+# postgast ships a generated stub that mypy cannot parse.
+[[tool.mypy.overrides]]
+module = "postgast.*"
+follow_imports = "skip"
+follow_imports_for_stubs = true

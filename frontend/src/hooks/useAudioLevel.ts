@@ -15,8 +15,10 @@ export function useAudioLevel(): UseAudioLevelResult {
   const audioContextRef = useRef<AudioContext | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number | null>(null);
+  const sessionRef = useRef(0);
 
   const stop = useCallback(() => {
+    sessionRef.current += 1;
     if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
     rafRef.current = null;
     streamRef.current?.getTracks().forEach((track) => track.stop());
@@ -27,7 +29,14 @@ export function useAudioLevel(): UseAudioLevelResult {
   }, []);
 
   const start = useCallback(async () => {
+    stop(); // never hold two microphone streams
+    const session = ++sessionRef.current;
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    // stop() may have run while the permission prompt was open.
+    if (session !== sessionRef.current) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
     streamRef.current = stream;
 
     const audioContext = new AudioContext();
@@ -50,7 +59,7 @@ export function useAudioLevel(): UseAudioLevelResult {
       rafRef.current = requestAnimationFrame(tick);
     };
     tick();
-  }, []);
+  }, [stop]);
 
   return { levels, start, stop };
 }

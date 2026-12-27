@@ -32,7 +32,20 @@ def get_engine() -> AsyncEngine:
     open a connection — that only happens on first actual use — so this
     is safe to call even when no database is provisioned yet."""
     settings = get_settings()
-    return create_async_engine(settings.database_url, pool_pre_ping=True, future=True)
+    url = settings.database_url
+    # Neon hands out "postgresql://" URLs; only the psycopg 3 driver is installed.
+    if url.startswith("postgresql://"):
+        url = url.replace("postgresql://", "postgresql+psycopg://", 1)
+    options: dict[str, object] = {}
+    if url.startswith("postgresql"):
+        # Bounded everywhere: connecting, waiting for a pooled connection, pool size.
+        options = {
+            "connect_args": {"connect_timeout": 5},
+            "pool_size": 5,
+            "max_overflow": 2,
+            "pool_timeout": 3,
+        }
+    return create_async_engine(url, pool_pre_ping=True, future=True, **options)
 
 
 def get_session_factory() -> async_sessionmaker[AsyncSession]:

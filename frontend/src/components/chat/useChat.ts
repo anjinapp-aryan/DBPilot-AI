@@ -2,7 +2,7 @@
 
 import { useCallback, useRef, useState } from "react";
 
-import { streamChat } from "@/lib/api/ai";
+import { type ChatRequest, MAX_MESSAGE_CHARS, streamChat } from "@/lib/api/ai";
 
 import type { ChatMessageUI } from "./types";
 
@@ -16,47 +16,54 @@ export function useChat() {
   const [messages, setMessages] = useState<ChatMessageUI[]>([]);
   const abortRef = useRef<AbortController | null>(null);
 
-  const runAssistantReply = useCallback(async (userText: string, system?: string) => {
-    const assistantId = nextId();
-    setMessages((prev) => [
-      ...prev,
-      { id: assistantId, role: "assistant", content: "", streaming: true },
-    ]);
+  const runAssistantReply = useCallback(
+    async (userText: string, mode: ChatRequest["mode"] = "chat") => {
+      const assistantId = nextId();
+      setMessages((prev) => [
+        ...prev,
+        { id: assistantId, role: "assistant", content: "", streaming: true },
+      ]);
 
-    const controller = new AbortController();
-    abortRef.current = controller;
+      const controller = new AbortController();
+      abortRef.current = controller;
 
-    try {
-      await streamChat(
-        { message: userText, system },
-        {
-          signal: controller.signal,
-          onToken: (token) => {
-            setMessages((prev) =>
-              prev.map((m) => (m.id === assistantId ? { ...m, content: m.content + token } : m)),
-            );
+      try {
+        await streamChat(
+          { message: userText.slice(0, MAX_MESSAGE_CHARS), mode },
+          {
+            signal: controller.signal,
+            onToken: (token) => {
+              setMessages((prev) =>
+                prev.map((m) => (m.id === assistantId ? { ...m, content: m.content + token } : m)),
+              );
+            },
+            onError: (message) => {
+              setMessages((prev) =>
+                prev.map((m) => (m.id === assistantId ? { ...m, content: `⚠️ ${message}` } : m)),
+              );
+            },
           },
-          onError: (message) => {
-            setMessages((prev) =>
-              prev.map((m) => (m.id === assistantId ? { ...m, content: `⚠️ ${message}` } : m)),
-            );
-          },
-        },
-      );
-    } catch {
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === assistantId && !m.content
-            ? { ...m, content: "⚠️ Something went wrong reaching the AI Gateway." }
-            : m,
-        ),
-      );
-    } finally {
-      setMessages((prev) =>
-        prev.map((m) => (m.id === assistantId ? { ...m, streaming: false } : m)),
-      );
-    }
-  }, []);
+        );
+      } catch {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id !== assistantId
+              ? m
+              : !m.content
+                ? { ...m, content: "⚠️ Something went wrong reaching the AI Gateway." }
+                : controller.signal.aborted
+                  ? m
+                  : { ...m, content: `${m.content}\n\n⚠️ The response was cut off.` },
+          ),
+        );
+      } finally {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === assistantId ? { ...m, streaming: false } : m)),
+        );
+      }
+    },
+    [],
+  );
 
   const sendMessage = useCallback(
     (text: string) => {
@@ -86,7 +93,7 @@ export function useChat() {
         ...prev,
         { id: nextId(), role: "user", content: `Explain this SQL:\n\n${content}` },
       ]);
-      void runAssistantReply(content, "Explain the following SQL in plain English, step by step.");
+      void runAssistantReply(content, "explain_sql");
     },
     [runAssistantReply],
   );

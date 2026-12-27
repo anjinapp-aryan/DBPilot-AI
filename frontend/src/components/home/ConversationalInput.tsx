@@ -2,26 +2,33 @@
 
 import { ArrowUp } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { VoiceButton } from "@/components/voice/VoiceButton";
+import { VoiceButton, type VoiceButtonHandle } from "@/components/voice/VoiceButton";
+import { MAX_MESSAGE_CHARS } from "@/lib/api/ai";
+import { setPendingMessage } from "@/lib/chat/pendingMessage";
+import { appendTranscript } from "@/lib/speech/appendTranscript";
 
 export function ConversationalInput() {
   const [value, setValue] = useState("");
+  const voiceRef = useRef<VoiceButtonHandle>(null);
   const router = useRouter();
 
   const submit = () => {
     const trimmed = value.trim();
     if (!trimmed) return;
-    router.push(`/chat?q=${encodeURIComponent(trimmed)}`);
+    voiceRef.current?.cancel();
+    setPendingMessage(trimmed);
+    router.push("/chat");
   };
 
   return (
     <div className="glass flex flex-col gap-3 rounded-2xl p-4">
       <Textarea
         value={value}
+        maxLength={MAX_MESSAGE_CHARS}
         onChange={(event) => setValue(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Enter" && !event.shiftKey) {
@@ -35,7 +42,10 @@ export function ConversationalInput() {
         aria-label="Message DBPilot AI"
       />
       <div className="flex items-center justify-between">
-        <VoiceButton onTranscript={(text) => setValue(text)} />
+        <VoiceButton
+          ref={voiceRef}
+          onTranscript={(segment) => setValue((current) => appendTranscript(current, segment))}
+        />
         <Button
           type="button"
           size="icon"

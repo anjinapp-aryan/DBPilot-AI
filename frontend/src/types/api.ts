@@ -17,14 +17,8 @@ export interface ApiErrorBody {
 
 export interface ChatData {
   response: string;
-  provider: string | null;
 }
 
-export interface ProviderStatus {
-  name: string;
-  displayName: string;
-  configured: boolean;
-  status: string;
-  circuitState: string;
-  health: string;
+export interface AiHealth {
+  status: "UP" | "DOWN";
 }

@@ -12,6 +12,14 @@ class AIGatewayError(Exception):
         self.provider_attempts = provider_attempts or []
 
 
+class AIQuotaExhaustedError(AIGatewayError):
+    """Every attempted provider rejected the call for quota or rate-limit reasons."""
+
+
+class AIBusyError(AIGatewayError):
+    """Every usable provider is at its concurrency limit."""
+
+
 class QuotaExceededError(Exception):
     """Raised when a provider responds with 429 (rate limit / quota exhausted).
 

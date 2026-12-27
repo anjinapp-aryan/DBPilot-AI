@@ -7,6 +7,8 @@ services:
     plan: free
     healthCheckPath: /health
     envVars:
+      - key: BACKEND_ENV
+        value: production
       - key: DATABASE_URL
         sync: false
       - key: PRIMARY_PROVIDER
@@ -23,7 +25,22 @@ services:
         sync: false
       - key: OPENROUTER_API_KEY
         sync: false
+      # Only ":free" models are accepted by the backend.
+      - key: OPENROUTER_MODEL
+        value: google/gemma-4-31b-it:free
       - key: ALLOWED_ORIGINS
-        value: https://dbpilot-ai.vercel.app
+        value: https://db-pilot-ai.vercel.app
+      - key: ALLOWED_HOSTS
+        # localhost serves the container health check.
+        value: dbpilot-ai.onrender.com,localhost
+      # Render traffic arrives through Cloudflare, which sets this header.
+      - key: CLIENT_IP_HEADER
+        value: CF-Connecting-IP
+      # Daily budgets are kept in DATABASE_URL so restarts cannot reset them.
+      # AI requests are refused while the database is unreachable.
+      - key: QUOTA_STORE
+        value: database
+      - key: AI_ENABLED
+        value: "true"
       - key: SECRET_KEY
         generateValue: true

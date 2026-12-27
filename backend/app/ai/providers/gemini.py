@@ -1,5 +1,5 @@
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from typing import Any
 
 import httpx
@@ -43,13 +43,20 @@ class GeminiProvider(LlmProvider):
     def _client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(base_url=self.cfg.base_url or "", timeout=self.timeout_seconds)
 
+    def _auth_headers(self) -> dict[str, str]:
+        # Header, never a query parameter: URLs end up in exception text and logs.
+        return {"x-goog-api-key": self.cfg.api_key or ""}
+
     def _build_body(
         self, messages: list[ChatMessage], system: str | None, temperature: float
     ) -> dict[str, Any]:
         contents = [{"role": m.role, "parts": [{"text": m.content}]} for m in messages]
         body: dict[str, Any] = {
             "contents": contents,
-            "generationConfig": {"temperature": temperature},
+            "generationConfig": {
+                "temperature": temperature,
+                "maxOutputTokens": self.cfg.max_output_tokens,
+            },
         }
         if system:
             body["systemInstruction"] = {"parts": [{"text": system}]}
@@ -62,7 +69,7 @@ class GeminiProvider(LlmProvider):
         async with self._client() as client:
             response = await client.post(
                 f"/models/{self.cfg.model}:generateContent",
-                params={"key": self.cfg.api_key},
+                headers=self._auth_headers(),
                 json=body,
             )
         if response.status_code == 429:
@@ -72,14 +79,15 @@ class GeminiProvider(LlmProvider):
 
     async def stream_chat(
         self, messages: list[ChatMessage], system: str | None, temperature: float
-    ) -> AsyncIterator[str]:
+    ) -> AsyncGenerator[str, None]:
         body = self._build_body(messages, system, temperature)
         async with (
             self._client() as client,
             client.stream(
                 "POST",
                 f"/models/{self.cfg.model}:streamGenerateContent",
-                params={"alt": "sse", "key": self.cfg.api_key},
+                params={"alt": "sse"},
+                headers=self._auth_headers(),
                 json=body,
             ) as response,
         ):

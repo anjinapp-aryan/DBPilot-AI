@@ -1,6 +1,9 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from app.core.config import Settings
+from app.core.logging import get_logger
+
+log = get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -13,6 +16,7 @@ class ProviderConfig:
     model: str | None
     base_url: str | None
     timeout_ms: int = 20_000
+    max_output_tokens: int = 2048
 
     @property
     def timeout_seconds(self) -> float:
@@ -27,7 +31,7 @@ def build_provider_configs(settings: Settings) -> dict[str, ProviderConfig]:
     the gateway unless its api_key and model are both set — so this map can
     be built unconditionally even when most keys are blank.
     """
-    return {
+    configs = {
         "deepseek": ProviderConfig(
             key="deepseek",
             display_name=settings.deepseek_display_name,
@@ -64,8 +68,22 @@ def build_provider_configs(settings: Settings) -> dict[str, ProviderConfig]:
             key="openrouter",
             display_name=settings.openrouter_display_name,
             api_key=settings.openrouter_api_key or None,
-            model=settings.openrouter_model or None,
+            model=_free_openrouter_model(settings.openrouter_model),
             base_url=settings.openrouter_base_url or None,
             timeout_ms=settings.openrouter_timeout_ms,
         ),
     }
+    return {
+        key: replace(config, max_output_tokens=settings.ai_max_output_tokens)
+        for key, config in configs.items()
+    }
+
+
+def _free_openrouter_model(model: str) -> str | None:
+    """Only ``:free`` models are allowed, so a misconfiguration can never bill."""
+    if not model:
+        return None
+    if not model.endswith(":free"):
+        log.warning("openrouter_paid_model_rejected", model=model)
+        return None
+    return model

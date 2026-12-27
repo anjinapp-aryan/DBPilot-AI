@@ -15,16 +15,13 @@ def setup_function() -> None:
     app.dependency_overrides.pop(get_llm_gateway, None)
 
 
-def test_ai_health_reports_not_configured_without_api_keys() -> None:
+def test_ai_health_is_down_without_api_keys() -> None:
     response = client.get("/api/v1/ai/health")
 
     assert response.status_code == 200
     body = response.json()
     assert body["success"] is True
-    data = body["data"]
-    for key in ("deepseek", "gemini", "groq", "qwen", "openrouter"):
-        assert data[key] == "NOT_CONFIGURED"
-    assert data["primary"] == "deepseek"
+    assert body["data"] == {"status": "DOWN"}
 
 
 def test_ai_providers_lists_full_failover_chain() -> None:
@@ -53,7 +50,7 @@ def test_ai_chat_returns_503_when_no_provider_configured() -> None:
     body = response.json()
     assert body["success"] is False
     assert body["error"]["code"] == "ai_provider_error"
-    assert body["error"]["details"][0]["providerAttempts"] == []
+    assert body["error"]["details"] == []
     assert "timestamp" in body
 
 
@@ -75,4 +72,4 @@ def test_dependency_override_swaps_the_gateway_used_by_routes() -> None:
     body = response.json()
     assert body["success"] is True
     assert body["data"]["response"] == "overridden response"
-    assert body["data"]["provider"] == "fake"
+    assert set(body["data"]) == {"response"}  # the provider is not public

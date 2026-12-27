@@ -1,26 +1,25 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useRef } from "react";
+import { Suspense, useEffect } from "react";
 
 import { ChatInput } from "@/components/chat/ChatInput";
 import { FollowUpSuggestions } from "@/components/chat/FollowUpSuggestions";
 import { MessageList } from "@/components/chat/MessageList";
 import { useChat } from "@/components/chat/useChat";
+import { MAX_MESSAGE_CHARS } from "@/lib/api/ai";
+import { takePendingMessage } from "@/lib/chat/pendingMessage";
 
 function ChatPageInner() {
   const { messages, sendMessage, regenerate, explain } = useChat();
   const searchParams = useSearchParams();
-  const consumedInitialQuery = useRef(false);
+  // A link may prefill the box, but only the user can send it.
+  const draft = (searchParams.get("q") ?? "").slice(0, MAX_MESSAGE_CHARS);
 
   useEffect(() => {
-    const initialQuery = searchParams.get("q");
-    if (initialQuery && !consumedInitialQuery.current) {
-      consumedInitialQuery.current = true;
-      sendMessage(initialQuery);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams]);
+    const submitted = takePendingMessage();
+    if (submitted) sendMessage(submitted);
+  }, [sendMessage]);
 
   const lastMessage = messages[messages.length - 1];
   const showFollowUps =
@@ -36,7 +35,7 @@ function ChatPageInner() {
         <MessageList messages={messages} onRegenerate={regenerate} onExplain={explain} />
       )}
       {showFollowUps && <FollowUpSuggestions onSelect={sendMessage} />}
-      <ChatInput onSend={sendMessage} />
+      <ChatInput key={draft} initialValue={draft} onSend={sendMessage} />
     </div>
   );
 }

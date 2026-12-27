@@ -21,7 +21,7 @@ from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.ai.exceptions import AIGatewayError
+from app.ai.exceptions import AIBusyError, AIGatewayError, AIQuotaExhaustedError
 from app.core.exceptions import (
     AIProviderException,
     AppException,
@@ -61,11 +61,15 @@ def register_exception_handlers(app: FastAPI) -> None:
             provider_attempts=exc.provider_attempts,
             path=request.url.path,
         )
+        if isinstance(exc, AIQuotaExhaustedError):
+            return _error_response(429, "ai_quota_exhausted", str(exc))
+        if isinstance(exc, AIBusyError):
+            return _error_response(429, RateLimitException.code, str(exc))
+        # Fixed text: provider names and configuration stay in the logs.
         return _error_response(
             AIProviderException.status_code,
             AIProviderException.code,
-            str(exc),
-            details=[{"providerAttempts": exc.provider_attempts}],
+            "The AI service is temporarily unavailable.",
         )
 
     @app.exception_handler(RateLimitExceeded)
@@ -89,12 +93,14 @@ def register_exception_handlers(app: FastAPI) -> None:
     async def handle_validation_error(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
-        log.info("validation_error", errors=exc.errors(), path=request.url.path)
+        # Drop "input" and "ctx": they echo user text and may not be JSON serialisable.
+        errors = [{k: e[k] for k in ("type", "loc", "msg") if k in e} for e in exc.errors()]
+        log.info("validation_error", errors=errors, path=request.url.path)
         return _error_response(
             ValidationException.status_code,
             ValidationException.code,
             "Request validation failed",
-            details=list(exc.errors()),
+            details=errors,
         )
 
     @app.exception_handler(StarletteHTTPException)

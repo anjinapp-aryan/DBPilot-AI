@@ -8,7 +8,7 @@ process-wide singleton (still cached exactly once), so injecting it costs
 nothing beyond a function call.
 """
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from functools import lru_cache
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,6 +18,10 @@ from app.ai.service import AIGatewayService
 from app.core.cache import CacheProvider, InMemoryCache
 from app.core.config import Settings, get_settings
 from app.core.db import check_db_connectivity, get_db_session
+from app.core.quota import AbuseGuard
+from app.core.readiness import ReadinessProbe
+from app.core.usage import UsageStore
+from app.core.usage import get_usage_store as _usage_singleton
 from app.services.schema_service import SchemaService
 
 
@@ -29,6 +33,17 @@ def get_config() -> Settings:
 def get_llm_gateway() -> AIGatewayService:
     """Injectable wrapper around the AI gateway singleton."""
     return get_ai_gateway()
+
+
+@lru_cache
+def get_abuse_guard() -> AbuseGuard:
+    """Process-wide request budget for the anonymous AI endpoints."""
+    return AbuseGuard(get_settings())
+
+
+def get_usage_store() -> UsageStore:
+    """Global daily budgets, shared with the gateway."""
+    return _usage_singleton()
 
 
 @lru_cache
@@ -57,8 +72,12 @@ async def get_db() -> AsyncIterator[AsyncSession]:
         yield session
 
 
-async def check_db_ready() -> bool:
-    """Injectable wrapper around check_db_connectivity() so GET
-    /health/ready's "database up" branch can be tested via
-    app.dependency_overrides without needing a real reachable database."""
-    return await check_db_connectivity()
+def get_db_probe() -> Callable[[], Awaitable[bool]]:
+    """The database check behind /health/ready, injectable for tests."""
+    return check_db_connectivity
+
+
+@lru_cache
+def get_readiness_probe() -> ReadinessProbe:
+    settings = get_settings()
+    return ReadinessProbe(settings.readiness_cache_seconds, settings.readiness_timeout_seconds)

@@ -36,9 +36,6 @@ export function MessageBubble({ message, onRegenerate, onExplain }: MessageBubbl
             onExplain={() => onExplain(message.content)}
           />
         )}
-        {!isUser && message.provider && (
-          <p className="mt-1 text-[0.7rem] text-muted-foreground/70">via {message.provider}</p>
-        )}
       </div>
     </motion.div>
   );

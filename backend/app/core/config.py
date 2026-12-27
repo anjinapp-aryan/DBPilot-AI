@@ -1,3 +1,4 @@
+import os
 import warnings
 from functools import lru_cache
 from typing import Literal
@@ -10,6 +11,10 @@ Environment = Literal["development", "staging", "production"]
 _PLACEHOLDER_SECRET_KEY = "change-me-in-production"
 _MIN_PRODUCTION_SECRET_KEY_LENGTH = 16
 _SUSPICIOUS_PRODUCTION_ORIGINS = {"*", "http://localhost:3000"}
+# Single-value headers that a reverse proxy overwrites. X-Forwarded-For is
+# deliberately absent: proxies append to it, so a client chooses its start.
+_PROXY_IP_HEADERS = {"cf-connecting-ip", "x-real-ip"}
+_RENDER_IP_HEADERS = {"cf-connecting-ip"}
 
 
 class Settings(BaseSettings):
@@ -20,7 +25,13 @@ class Settings(BaseSettings):
     the app refuses to boot rather than run insecurely configured.
     """
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore", populate_by_name=True)
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        extra="ignore",
+        populate_by_name=True,
+        # A refused start must not print SECRET_KEY or API keys into the deploy log.
+        hide_input_in_errors=True,
+    )
 
     app_name: str = "DBPilot AI"
     app_version: str = "0.1.0"
@@ -29,9 +40,40 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://user:password@localhost:5432/dbpilot"
 
     allowed_origins: str = "http://localhost:3000"
-    allowed_hosts: str = "*"
+    # Explicit host names only. Render's own external host name is added
+    # automatically (see allowed_hosts_list).
+    allowed_hosts: str = "localhost,127.0.0.1"
     secret_key: str = "change-me-in-production"
     rate_limit_default: str = "60/minute"
+    # Header carrying the real client address, set by a trusted reverse proxy
+    # that overwrites any client-supplied value. Empty = use the socket peer.
+    client_ip_header: str = ""
+    admin_token: str = ""
+
+    # --- Anonymous public demo limits (see app/core/quota.py) ---
+    ai_enabled: bool = True
+    ai_ip_requests_per_minute: int = 10
+    ai_ip_requests_per_day: int = 50
+    ai_session_requests_per_day: int = 30
+    ai_daily_request_budget: int = 200
+    # Calls to providers, counting every retry and failover hop.
+    ai_daily_upstream_budget: int = 400
+    ai_max_concurrent_requests: int = 4
+    ai_ip_max_concurrent_requests: int = 2
+    # Calls in flight to one provider; above this the request fails over.
+    ai_provider_max_concurrency: int = 2
+    # Total wall-clock limit for one request across retries and failover.
+    ai_request_deadline_seconds: float = Field(default=60.0, gt=0)
+    # A client that will not accept a chunk, or finish its body, is dropped.
+    http_write_timeout_seconds: float = Field(default=10.0, gt=0)
+    http_body_timeout_seconds: float = Field(default=10.0, gt=0)
+    # /health/ready probes the database at most once per cache period.
+    readiness_timeout_seconds: float = Field(default=3.0, gt=0)
+    readiness_cache_seconds: float = Field(default=5.0, ge=0)
+    # Where the daily budgets live: "database" survives restarts.
+    quota_store: Literal["memory", "database"] = "memory"
+    ai_max_output_tokens: int = 2048
+    max_request_body_bytes: int = 32_768
 
     # --- AI Gateway: routing ---
     primary_provider: str = "deepseek"
@@ -80,7 +122,11 @@ class Settings(BaseSettings):
 
     @property
     def allowed_hosts_list(self) -> list[str]:
-        return [host.strip() for host in self.allowed_hosts.split(",") if host.strip()]
+        hosts = [host.strip() for host in self.allowed_hosts.split(",") if host.strip()]
+        render_host = os.environ.get("RENDER_EXTERNAL_HOSTNAME", "").strip()
+        if render_host and render_host not in hosts:
+            hosts.append(render_host)
+        return hosts
 
     @property
     def ai_provider_order_list(self) -> list[str]:
@@ -90,6 +136,20 @@ class Settings(BaseSettings):
     def _validate_production_safety(self) -> "Settings":
         if self.backend_env != "production":
             return self
+
+        # A forgotten variable must not leave the budgets resettable by restart.
+        if "quota_store" not in self.model_fields_set:
+            self.quota_store = "database"
+        if self.quota_store != "database":
+            raise ValueError("QUOTA_STORE must be 'database' when BACKEND_ENV=production.")
+
+        allowed = _RENDER_IP_HEADERS if os.environ.get("RENDER") else _PROXY_IP_HEADERS
+        self.client_ip_header = self.client_ip_header.strip()
+        if self.client_ip_header.lower() not in allowed:
+            raise ValueError(
+                "CLIENT_IP_HEADER must name the header your trusted proxy overwrites when "
+                f"BACKEND_ENV=production (allowed here: {', '.join(sorted(allowed))})."
+            )
 
         if self.secret_key == _PLACEHOLDER_SECRET_KEY:
             raise ValueError(
@@ -106,6 +166,8 @@ class Settings(BaseSettings):
                 "ALLOWED_ORIGINS must be set when BACKEND_ENV=production "
                 "(refusing to boot with no configured CORS origins)."
             )
+        if "*" in self.allowed_hosts_list:
+            raise ValueError("ALLOWED_HOSTS must not contain '*' when BACKEND_ENV=production.")
         if _SUSPICIOUS_PRODUCTION_ORIGINS & set(self.allowed_origins_list):
             warnings.warn(
                 "ALLOWED_ORIGINS includes a wildcard or localhost origin while "

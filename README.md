@@ -54,7 +54,8 @@ no agent or route ever talks to a provider SDK directly:
 - **Smart retries** — transient network errors are retried; quota/429
   errors fail over to the next provider immediately.
 - **Health tracking & metrics** exposed at
-  `GET /api/v1/ai/health`, `/api/v1/ai/providers`, `/api/v1/ai/stats`.
+  `GET /api/v1/ai/health` (public); `/api/v1/ai/providers` and `/api/v1/ai/stats`
+  (admin token outside development).
 - **Chat endpoint:** `POST /api/v1/ai/chat`.
 
 ### ✅ Platform foundation
