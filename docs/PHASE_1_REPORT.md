@@ -47,7 +47,7 @@ Also changed: API docs off in production, CORS credentials off, an empty streame
 | `npm run build` | Succeeded |
 | Production container, local Docker | Health 200, unknown host 400, `/docs` 404, stats 404, healthy |
 
-Not done: browser end-to-end test, real-microphone test, deployed smoke test. The container smoke test and build ran on this branch; the small review fixes made to `VoiceButton` and the hooks came after the build and were covered by tests, type check and lint only.
+Not done: browser end-to-end test, real-microphone test, deployed smoke test. The secret scan reports one match in an older commit (`56ce242`, an empty `DEEP_SHEEK_NVIDIA_API_KEY=` line in `.env.example`), a false positive that predates this branch.
 
 ## Dependencies
 
