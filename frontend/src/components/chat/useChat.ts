@@ -2,7 +2,7 @@
 
 import { useCallback, useRef, useState } from "react";
 
-import { streamChat } from "@/lib/api/ai";
+import { type ChatRequest, MAX_MESSAGE_CHARS, streamChat } from "@/lib/api/ai";
 
 import type { ChatMessageUI } from "./types";
 
@@ -12,18 +12,12 @@ function nextId(): string {
   return `msg-${idCounter}-${Date.now()}`;
 }
 
-const DEFAULT_SYSTEM_PROMPT =
-  "You are the AI assistant for DBPilot AI, an enterprise database platform. " +
-  "Help with SQL, schema design, query optimization, and database concepts. " +
-  "Database connections, schema discovery, and query execution are not wired up yet in this build, " +
-  "so don't claim to run queries or inspect a live schema — answer from general SQL/database knowledge instead.";
-
 export function useChat() {
   const [messages, setMessages] = useState<ChatMessageUI[]>([]);
   const abortRef = useRef<AbortController | null>(null);
 
   const runAssistantReply = useCallback(
-    async (userText: string, system: string = DEFAULT_SYSTEM_PROMPT) => {
+    async (userText: string, mode: ChatRequest["mode"] = "chat") => {
       const assistantId = nextId();
       setMessages((prev) => [
         ...prev,
@@ -35,7 +29,7 @@ export function useChat() {
 
       try {
         await streamChat(
-          { message: userText, system },
+          { message: userText.slice(0, MAX_MESSAGE_CHARS), mode },
           {
             signal: controller.signal,
             onToken: (token) => {
@@ -95,7 +89,7 @@ export function useChat() {
         ...prev,
         { id: nextId(), role: "user", content: `Explain this SQL:\n\n${content}` },
       ]);
-      void runAssistantReply(content, "Explain the following SQL in plain English, step by step.");
+      void runAssistantReply(content, "explain_sql");
     },
     [runAssistantReply],
   );

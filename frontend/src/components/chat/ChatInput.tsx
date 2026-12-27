@@ -1,11 +1,13 @@
 "use client";
 
 import { ArrowUp } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { VoiceButton } from "@/components/voice/VoiceButton";
+import { VoiceButton, type VoiceButtonHandle } from "@/components/voice/VoiceButton";
+import { MAX_MESSAGE_CHARS } from "@/lib/api/ai";
+import { appendTranscript } from "@/lib/speech/appendTranscript";
 
 export interface ChatInputProps {
   onSend: (text: string) => void;
@@ -14,10 +16,12 @@ export interface ChatInputProps {
 
 export function ChatInput({ onSend, disabled }: ChatInputProps) {
   const [value, setValue] = useState("");
+  const voiceRef = useRef<VoiceButtonHandle>(null);
 
   const submit = () => {
     const trimmed = value.trim();
     if (!trimmed) return;
+    voiceRef.current?.cancel();
     onSend(trimmed);
     setValue("");
   };
@@ -27,6 +31,7 @@ export function ChatInput({ onSend, disabled }: ChatInputProps) {
       <div className="glass mx-auto flex max-w-3xl items-end gap-2 rounded-2xl p-3">
         <Textarea
           value={value}
+          maxLength={MAX_MESSAGE_CHARS}
           onChange={(event) => setValue(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter" && !event.shiftKey) {
@@ -40,7 +45,10 @@ export function ChatInput({ onSend, disabled }: ChatInputProps) {
           className="max-h-40 resize-none border-none bg-transparent p-2 text-sm shadow-none focus-visible:ring-0"
           aria-label="Message DBPilot AI"
         />
-        <VoiceButton onTranscript={(text) => setValue(text)} />
+        <VoiceButton
+          ref={voiceRef}
+          onTranscript={(segment) => setValue((current) => appendTranscript(current, segment))}
+        />
         <Button
           type="button"
           size="icon"

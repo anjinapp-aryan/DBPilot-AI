@@ -60,6 +60,7 @@ class OpenAICompatibleProvider(LlmProvider):
             "model": self.cfg.model,
             "messages": self._messages_payload(messages, system),
             "temperature": temperature,
+            "max_tokens": self.cfg.max_output_tokens,
             "stream": False,
         }
         async with self._client() as client:
@@ -80,6 +81,7 @@ class OpenAICompatibleProvider(LlmProvider):
             "model": self.cfg.model,
             "messages": self._messages_payload(messages, system),
             "temperature": temperature,
+            "max_tokens": self.cfg.max_output_tokens,
             "stream": True,
         }
         async with (

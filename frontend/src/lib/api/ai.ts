@@ -1,14 +1,27 @@
 import { API_BASE_URL, apiFetch } from "@/lib/api/client";
 import type { ChatData, ProviderStatus } from "@/types/api";
 
+/** Mirrors the backend limit in app/api/ai.py. */
+export const MAX_MESSAGE_CHARS = 8000;
+
 export interface ChatRequest {
   message: string;
-  system?: string;
+  /** Selects a server-owned system prompt. */
+  mode?: "chat" | "explain_sql";
+}
+
+let fallbackSessionId = "";
+
+/** Per-tab identifier for the server's session limit. Not a credential. */
+function sessionHeaders(): Record<string, string> {
+  fallbackSessionId ||= globalThis.crypto?.randomUUID?.() ?? "";
+  return fallbackSessionId ? { "X-Session-ID": fallbackSessionId } : {};
 }
 
 export function postChat(payload: ChatRequest): Promise<ChatData> {
   return apiFetch<ChatData>("/api/v1/ai/chat", {
     method: "POST",
+    headers: sessionHeaders(),
     body: JSON.stringify(payload),
   });
 }
@@ -26,9 +39,9 @@ export interface StreamChatHandlers {
 /**
  * Consumes POST /api/v1/ai/chat/stream (SSE-over-fetch, not EventSource,
  * since this is a POST with a body). Falls back to the non-streaming
- * /chat endpoint if the server returns a non-OK response (e.g. the route
- * isn't deployed yet), so callers get a single onToken call with the
- * full response rather than silently failing.
+ * /chat endpoint only when the stream route does not exist. Other failures
+ * (rate limit, quota, validation) are reported, never retried, so one
+ * message cannot spend the budget twice.
  */
 export async function streamChat(
   payload: ChatRequest,
@@ -36,10 +49,16 @@ export async function streamChat(
 ): Promise<void> {
   const res = await fetch(`${API_BASE_URL}/api/v1/ai/chat/stream`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...sessionHeaders() },
     body: JSON.stringify(payload),
     signal: handlers.signal,
   });
+
+  if (!res.ok && res.status !== 404 && res.status !== 405) {
+    const body = await res.json().catch(() => null);
+    handlers.onError?.(body?.error?.message ?? "The request failed. Please try again.");
+    return;
+  }
 
   if (!res.ok || !res.body) {
     const data = await postChat(payload);

@@ -1,3 +1,4 @@
+import asyncio
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 
@@ -6,12 +7,13 @@ from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_fi
 
 from app.ai.chat_message import ChatMessage
 from app.ai.circuit_breaker import CircuitBreaker, CircuitState
-from app.ai.exceptions import AIGatewayError, QuotaExceededError
+from app.ai.exceptions import AIGatewayError, AIQuotaExhaustedError, QuotaExceededError
 from app.ai.health import ProviderHealthTracker
 from app.ai.metrics import AIMetrics
 from app.ai.providers.base import LlmProvider
 from app.core.config import Settings
 from app.core.logging import get_logger
+from app.core.quota import DailyBudget
 
 log = get_logger(__name__)
 
@@ -24,6 +26,17 @@ def _is_quota(error: Exception) -> bool:
 
 def _is_timeout(error: Exception) -> bool:
     return isinstance(error, httpx.TimeoutException) or "timeout" in str(error).lower()
+
+
+def _exhausted(chain: list[LlmProvider], quota_failures: int) -> AIGatewayError:
+    names = [p.display_name for p in chain]
+    if quota_failures == len(chain):
+        return AIQuotaExhaustedError("The free AI quota is used up. Please try again later.", names)
+    return AIGatewayError("All AI providers are unavailable", names)
+
+
+class _BudgetSpent(AIQuotaExhaustedError):
+    """Our own upstream budget, not a provider failure: never fail over or penalise."""
 
 
 class AIGatewayService:
@@ -49,6 +62,7 @@ class AIGatewayService:
         self._metrics = metrics or AIMetrics()
         self._breakers: dict[str, CircuitBreaker] = {key: CircuitBreaker() for key in providers}
         self._last_used_provider: str | None = None
+        self._upstream_budget = DailyBudget(settings.ai_daily_upstream_budget)
         log.info(
             "ai_gateway_initialized",
             order=settings.ai_provider_order_list,
@@ -105,6 +119,7 @@ class AIGatewayService:
             raise AIGatewayError("No AI provider is configured", [])
 
         last_error: Exception | None = None
+        quota_failures = 0
         for i, provider in enumerate(chain):
             has_next = i < len(chain) - 1
             breaker = self._breakers[provider.name]
@@ -121,6 +136,7 @@ class AIGatewayService:
                     self._metrics.record_fallback()
                 continue
 
+            is_trial = breaker.state == CircuitState.HALF_OPEN
             try:
                 log.info(
                     "ai_gateway_provider_attempt", op=op, provider=provider.display_name, depth=i
@@ -159,8 +175,17 @@ class AIGatewayService:
                     depth=i,
                 )
                 return result
+            except asyncio.CancelledError:
+                if is_trial:
+                    breaker.release_trial()
+                raise
+            except _BudgetSpent:
+                if is_trial:
+                    breaker.release_trial()
+                raise
             except Exception as e:  # noqa: BLE001 - any provider failure triggers failover
                 last_error = e
+                quota_failures += _is_quota(e)
                 reason = self._record_failure(provider, e)
                 breaker.record_failure()
                 if has_next:
@@ -183,10 +208,7 @@ class AIGatewayService:
                         op=op,
                     )
 
-        raise AIGatewayError(
-            "All AI providers are unavailable",
-            [p.display_name for p in chain],
-        ) from last_error
+        raise _exhausted(chain, quota_failures) from last_error
 
     async def _call_with_retry(
         self, call: Callable[[LlmProvider], Awaitable[str]], provider: LlmProvider
@@ -198,9 +220,14 @@ class AIGatewayService:
             retry=retry_if_exception_type(_RETRYABLE_EXCEPTIONS),
         )
         async def _attempt() -> str:
+            self._spend_upstream_call()
             return await call(provider)
 
         return await _attempt()
+
+    def _spend_upstream_call(self) -> None:
+        if not self._upstream_budget.take():
+            raise _BudgetSpent("The demo's daily AI budget is used up. Please try again tomorrow.")
 
     def _record_failure(self, provider: LlmProvider, error: Exception) -> str:
         self._metrics.record_failure(provider.name)
@@ -226,13 +253,12 @@ class AIGatewayService:
         messages: list[ChatMessage],
         system: str | None,
         temperature: float,
+        quota_failures: int = 0,
     ) -> AsyncIterator[str]:
         if not chain:
             raise AIGatewayError("No AI provider is configured", [])
         if idx >= len(chain):
-            raise AIGatewayError(
-                "All AI providers are unavailable", [p.display_name for p in chain]
-            )
+            raise _exhausted(chain, quota_failures)
 
         provider = chain[idx]
         has_next = idx < len(chain) - 1
@@ -249,17 +275,32 @@ class AIGatewayService:
             )
             if has_next:
                 self._metrics.record_fallback()
-            async for token in self._stream_from(chain, idx + 1, messages, system, temperature):
+            async for token in self._stream_from(
+                chain, idx + 1, messages, system, temperature, quota_failures
+            ):
                 yield token
             return
 
+        is_trial = breaker.state == CircuitState.HALF_OPEN
+        try:
+            self._spend_upstream_call()
+        except _BudgetSpent:
+            if is_trial:
+                breaker.release_trial()
+            raise
         self._metrics.record_call(provider.name)
         start = time.monotonic()
         emitted = False
         try:
             async for token in provider.stream_chat(messages, system, temperature):
-                emitted = True
+                emitted = emitted or bool(token.strip())
                 yield token
+            if not emitted:
+                raise AIGatewayError(f"{provider.display_name} returned an empty response")
+        except (asyncio.CancelledError, GeneratorExit):
+            if is_trial:
+                breaker.release_trial()
+            raise
         except Exception as e:  # noqa: BLE001 - any provider failure triggers failover
             reason = self._record_failure(provider, e)
             breaker.record_failure()
@@ -294,7 +335,9 @@ class AIGatewayService:
                     chain_length=len(chain),
                     stream=True,
                 )
-            async for token in self._stream_from(chain, idx + 1, messages, system, temperature):
+            async for token in self._stream_from(
+                chain, idx + 1, messages, system, temperature, quota_failures + _is_quota(e)
+            ):
                 yield token
             return
 

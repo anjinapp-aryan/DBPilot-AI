@@ -25,9 +25,18 @@ services:
         sync: false
       - key: OPENROUTER_API_KEY
         sync: false
+      # Only ":free" models are accepted by the backend.
       - key: OPENROUTER_MODEL
-        value: deepseek/deepseek-chat
+        value: google/gemma-4-31b-it:free
       - key: ALLOWED_ORIGINS
-        value: https://dbpilot-ai.vercel.app
+        value: https://db-pilot-ai.vercel.app
+      - key: ALLOWED_HOSTS
+        # localhost serves the container health check.
+        value: dbpilot-ai.onrender.com,localhost
+      # Render traffic arrives through Cloudflare, which sets this header.
+      - key: CLIENT_IP_HEADER
+        value: CF-Connecting-IP
+      - key: AI_ENABLED
+        value: "true"
       - key: SECRET_KEY
         generateValue: true

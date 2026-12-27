@@ -25,6 +25,7 @@ class CircuitBreaker:
         self._state = CircuitState.CLOSED
         self._consecutive_failures = 0
         self._opened_at: float | None = None
+        self._trial_started_at: float | None = None
         self._lock = Lock()
 
     @property
@@ -36,18 +37,38 @@ class CircuitBreaker:
     def allow_request(self) -> bool:
         with self._lock:
             self._maybe_half_open()
-            return self._state != CircuitState.OPEN
+            if self._state != CircuitState.HALF_OPEN:
+                return self._state == CircuitState.CLOSED
+            now = time.monotonic()
+            # A trial that never reported back expires, so it cannot wedge the breaker.
+            if (
+                self._trial_started_at is not None
+                and now - self._trial_started_at < self._reset_timeout_seconds
+            ):
+                return False
+            self._trial_started_at = now
+            return True
+
+    def release_trial(self) -> None:
+        """Give back a trial slot when the call was abandoned (e.g. client disconnect)."""
+        with self._lock:
+            self._trial_started_at = None
 
     def record_success(self) -> None:
         with self._lock:
             self._consecutive_failures = 0
             self._state = CircuitState.CLOSED
             self._opened_at = None
+            self._trial_started_at = None
 
     def record_failure(self) -> None:
         with self._lock:
             self._consecutive_failures += 1
-            if self._consecutive_failures >= self._failure_threshold:
+            self._trial_started_at = None
+            if (
+                self._state == CircuitState.HALF_OPEN
+                or self._consecutive_failures >= self._failure_threshold
+            ):
                 self._state = CircuitState.OPEN
                 self._opened_at = time.monotonic()
 

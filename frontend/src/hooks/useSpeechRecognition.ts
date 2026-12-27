@@ -13,8 +13,11 @@ export interface UseSpeechRecognitionResult {
   transcript: string;
   interimTranscript: string;
   error: string | null;
-  start: () => void;
+  /** Returns false when recognition could not be started. */
+  start: () => boolean;
   stop: () => void;
+  /** Abort and discard: nothing from the current session is delivered afterwards. */
+  cancel: () => void;
   reset: () => void;
 }
 
@@ -35,18 +38,25 @@ export function useSpeechRecognition(): UseSpeechRecognitionResult {
     setCtor(() => getSpeechRecognitionCtor());
   }, []);
 
-  useEffect(() => {
-    return () => {
-      recognitionRef.current?.stop();
-    };
+  const discard = useCallback(() => {
+    const recognition = recognitionRef.current;
+    if (!recognition) return;
+    recognitionRef.current = null;
+    recognition.onresult = null;
+    recognition.onerror = null;
+    recognition.onend = null;
+    recognition.stop();
   }, []);
+
+  useEffect(() => discard, [discard]);
 
   const start = useCallback(() => {
     if (!Ctor) {
       setError("Voice input isn't supported in this browser — try Chrome or Edge.");
-      return;
+      return false;
     }
 
+    discard();
     const recognition = new Ctor();
     recognition.continuous = true;
     recognition.interimResults = true;
@@ -80,13 +90,27 @@ export function useSpeechRecognition(): UseSpeechRecognitionResult {
     recognitionRef.current = recognition;
     setError(null);
     setIsListening(true);
-    recognition.start();
-  }, [Ctor]);
+    try {
+      recognition.start();
+      return true;
+    } catch {
+      setError("start-failed");
+      setIsListening(false);
+      return false;
+    }
+  }, [Ctor, discard]);
 
   const stop = useCallback(() => {
     recognitionRef.current?.stop();
     setIsListening(false);
   }, []);
+
+  const cancel = useCallback(() => {
+    discard();
+    setIsListening(false);
+    setTranscript("");
+    setInterimTranscript("");
+  }, [discard]);
 
   const reset = useCallback(() => {
     setTranscript("");
@@ -102,6 +126,7 @@ export function useSpeechRecognition(): UseSpeechRecognitionResult {
     error,
     start,
     stop,
+    cancel,
     reset,
   };
 }

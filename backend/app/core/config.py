@@ -1,3 +1,4 @@
+import os
 import warnings
 from functools import lru_cache
 from typing import Literal
@@ -29,9 +30,27 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://user:password@localhost:5432/dbpilot"
 
     allowed_origins: str = "http://localhost:3000"
-    allowed_hosts: str = "*"
+    # Explicit host names only. Render's own external host name is added
+    # automatically (see allowed_hosts_list).
+    allowed_hosts: str = "localhost,127.0.0.1"
     secret_key: str = "change-me-in-production"
     rate_limit_default: str = "60/minute"
+    # Header carrying the real client address, set by a trusted reverse proxy
+    # that overwrites any client-supplied value. Empty = use the socket peer.
+    client_ip_header: str = ""
+    admin_token: str = ""
+
+    # --- Anonymous public demo limits (see app/core/quota.py) ---
+    ai_enabled: bool = True
+    ai_ip_requests_per_minute: int = 10
+    ai_ip_requests_per_day: int = 50
+    ai_session_requests_per_day: int = 30
+    ai_daily_request_budget: int = 200
+    # Calls to providers, counting every retry and failover hop.
+    ai_daily_upstream_budget: int = 400
+    ai_max_concurrent_requests: int = 4
+    ai_max_output_tokens: int = 2048
+    max_request_body_bytes: int = 32_768
 
     # --- AI Gateway: routing ---
     primary_provider: str = "deepseek"
@@ -80,7 +99,11 @@ class Settings(BaseSettings):
 
     @property
     def allowed_hosts_list(self) -> list[str]:
-        return [host.strip() for host in self.allowed_hosts.split(",") if host.strip()]
+        hosts = [host.strip() for host in self.allowed_hosts.split(",") if host.strip()]
+        render_host = os.environ.get("RENDER_EXTERNAL_HOSTNAME", "").strip()
+        if render_host and render_host not in hosts:
+            hosts.append(render_host)
+        return hosts
 
     @property
     def ai_provider_order_list(self) -> list[str]:
@@ -106,6 +129,8 @@ class Settings(BaseSettings):
                 "ALLOWED_ORIGINS must be set when BACKEND_ENV=production "
                 "(refusing to boot with no configured CORS origins)."
             )
+        if "*" in self.allowed_hosts_list:
+            raise ValueError("ALLOWED_HOSTS must not contain '*' when BACKEND_ENV=production.")
         if _SUSPICIOUS_PRODUCTION_ORIGINS & set(self.allowed_origins_list):
             warnings.warn(
                 "ALLOWED_ORIGINS includes a wildcard or localhost origin while "

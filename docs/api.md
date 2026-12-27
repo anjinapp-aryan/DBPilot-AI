@@ -100,21 +100,30 @@ Per-provider status in failover order: `name`, `displayName`, `configured`, `sta
 
 ### `GET /api/v1/ai/stats`
 
-In-memory call metrics per provider (calls/successes/failures/rate limits/timeouts/circuit opens/avg latency) plus a global fallback counter.
+In-memory call metrics per provider (calls/successes/failures/rate limits/timeouts/circuit opens/avg latency) plus a global fallback counter. Open in development; otherwise requires the `X-Admin-Token` header to match `ADMIN_TOKEN`, and returns `404` without it.
 
-### `POST /api/v1/ai/chat`
+### `POST /api/v1/ai/chat` and `POST /api/v1/ai/chat/stream`
 
-Manual verification endpoint — sends a single message through the gateway's
-failover chain. Returns `503` with the standard error envelope
-(`error.code: "ai_provider_error"`, `error.details: [{"providerAttempts": [...]}]`)
-if every configured provider fails or none are configured.
+Anonymous chat through the gateway's failover chain. The system prompt is owned by the server; `mode` selects it (`chat` or `explain_sql`). Any `system` field sent by a client is ignored.
 
 ```json
-// Request
-{ "message": "hello", "system": null }
-// Response data
+// Request (message: 1 to 8000 characters; body at most 32 KiB)
+{ "message": "hello", "mode": "chat" }
+// Response data (the stream route sends SSE frames instead)
 { "response": "...", "provider": "deepseek" }
 ```
+
+Optional header `X-Session-ID` adds a per-session daily limit.
+
+| Status | `error.code` | Meaning |
+|---|---|---|
+| 413 | `payload_too_large` | Request body over the limit |
+| 422 | `validation_error` | Invalid input |
+| 429 | `rate_limit_exceeded` | A demo limit was reached (`details[0].scope`) |
+| 429 | `ai_quota_exhausted` | Provider quota or the daily upstream budget is used up |
+| 503 | `ai_provider_error` | Providers unavailable, none configured, or `AI_ENABLED=false` |
+
+On the stream route, errors after the response has started arrive as `event: error` frames with a fixed message.
 
 ## Planned Endpoints
 

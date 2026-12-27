@@ -37,7 +37,7 @@ def test_build_body_uses_gemini_role_vocabulary_directly() -> None:
         {"role": "model", "parts": [{"text": "hello"}]},
     ]
     assert body["systemInstruction"] == {"parts": [{"text": "be nice"}]}
-    assert body["generationConfig"] == {"temperature": 0.5}
+    assert body["generationConfig"] == {"temperature": 0.5, "maxOutputTokens": 2048}
 
 
 def test_build_body_omits_system_instruction_when_blank() -> None:
